@@ -1,0 +1,962 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Cute Mochi Bunny Meadow - Hydration Edition</title>
+    <style>
+        :root {
+            --ui-bg: rgba(255, 255, 255, 0.6);
+        }
+        
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+        }
+
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: none;
+        }
+
+        /* Canvas Background */
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            position: absolute;
+            top: 0; left: 0;
+            z-index: 1;
+        }
+
+        /* UI Elements Layer */
+        #ui-container {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; /* Let clicks pass through to canvas when empty */
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0, 0, 0, 0);
+            transition: background 0.5s ease;
+        }
+
+        #ui-container.active {
+            background: rgba(0, 0, 0, 0.4);
+            pointer-events: auto; /* Block canvas clicks when prompt is active */
+        }
+
+        #dialog-wrapper {
+            opacity: 0;
+            transform: translateY(-20px) scale(0.95);
+            transition: all 0.5s cubic-bezier(0.25, 1, 0.5, 1);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 20px;
+        }
+
+        #ui-container.active #dialog-wrapper {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+
+        #dialog-box {
+            background: var(--ui-bg);
+            backdrop-filter: blur(15px);
+            -webkit-backdrop-filter: blur(15px);
+            border: 2px solid rgba(255, 255, 255, 0.8);
+            border-radius: 20px;
+            padding: 30px 40px;
+            font-size: 1.8rem;
+            font-weight: 600;
+            color: #d14a6b;
+            max-width: 500px;
+            text-align: center;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2), inset 0 0 20px rgba(255,255,255,0.5);
+            pointer-events: auto;
+        }
+
+        .buttons-container {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            pointer-events: auto;
+        }
+
+        button {
+            padding: 15px 30px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.25, 1, 0.5, 1);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+        }
+
+        #btn-water {
+            background: rgba(255, 255, 255, 0.8);
+            border: 2px solid #a3d8f4;
+            color: #007bb5;
+            box-shadow: 0 10px 20px rgba(163, 216, 244, 0.4), inset 0 0 15px rgba(255,255,255,0.8);
+        }
+        
+        #btn-water:hover {
+            transform: translateY(-5px) scale(1.05);
+            box-shadow: 0 15px 30px rgba(163, 216, 244, 0.6), inset 0 0 20px rgba(255,255,255,1);
+        }
+
+        #btn-later {
+            background: rgba(255, 255, 255, 0.6);
+            border: 2px solid rgba(255, 182, 193, 0.8);
+            color: #a07a82;
+        }
+        
+        #btn-later:hover {
+            background: rgba(255, 255, 255, 0.9);
+            transform: translateY(-2px);
+        }
+
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-container">
+        <div id="dialog-wrapper">
+            <div id="dialog-box">Have you drunk water yet? 💧</div>
+            <div class="buttons-container" id="buttons">
+                <button id="btn-later">NOT YET 🥺</button>
+                <button id="btn-water">YES 💙</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+/**
+ * CUTE MOCHI BUNNY - HTML5 CANVAS PORT WITH HYDRATION SYSTEM & SPEECH BUBBLES
+ */
+
+// ==========================================
+// 1. UTILITIES & MATH
+// ==========================================
+class Vec2 {
+    constructor(x, y) { this.x = x; this.y = y; }
+    add(v) { return new Vec2(this.x + v.x, this.y + v.y); }
+    sub(v) { return new Vec2(this.x - v.x, this.y - v.y); }
+    mult(n) { return new Vec2(this.x * n, this.y * n); }
+    mag() { return Math.sqrt(this.x * this.x + this.y * this.y); }
+    normalize() { let m = this.mag(); return m === 0 ? new Vec2(0,0) : new Vec2(this.x/m, this.y/m); }
+    dist(v) { return this.sub(v).mag(); }
+    lerp(v, t) { return new Vec2(this.x + (v.x - this.x) * t, this.y + (v.y - this.y) * t); }
+    clone() { return new Vec2(this.x, this.y); }
+}
+
+const MathUtils = {
+    lerp: (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t)),
+    rand: (min, max) => Math.random() * (max - min) + min,
+    randInt: (min, max) => Math.floor(Math.random() * (max - min + 1)) + min,
+    lerpColor: (c1, c2, t) => {
+        t = Math.max(0, Math.min(1, t));
+        return [
+            Math.floor(c1[0] + (c2[0] - c1[0]) * t),
+            Math.floor(c1[1] + (c2[1] - c1[1]) * t),
+            Math.floor(c1[2] + (c2[2] - c1[2]) * t)
+        ];
+    },
+    rgba: (c, a=1) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${a})`
+};
+
+const Easing = {
+    easeOutBounce: (x) => {
+        const n1 = 7.5625, d1 = 2.75;
+        if (x < 1 / d1) return n1 * x * x;
+        if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75;
+        if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375;
+        return n1 * (x -= 2.625 / d1) * x + 0.984375;
+    }
+};
+
+// ==========================================
+// 2. CONSTANTS & COLORS
+// ==========================================
+const FPS = 60;
+const COLORS = {
+    cream_white: [253, 253, 246], pure_white: [255, 255, 255], mochi_base: [255, 250, 245],
+    pastel_pink: [255, 209, 220], rose: [255, 153, 171], blush: [255, 182, 193], heart_blue: [137, 207, 240],
+    lavender: [230, 216, 255], deep_sky: [135, 206, 235], night_sky: [20, 24, 82], twilight: [72, 61, 139],
+    light_green: [186, 225, 171], dark_green: [144, 192, 128], grass_shadow: [120, 170, 104],
+    mint: [170, 255, 195], butter_yellow: [255, 253, 150], sunset_orange: [255, 183, 135],
+    carrot_orange: [255, 140, 0], wood_brown: [139, 105, 20], dirt: [210, 195, 175],
+    text_dark: [80, 70, 75], shadow_base: [40, 35, 45]
+};
+
+// ==========================================
+// 3. PROCEDURAL AUDIO (Web Audio API)
+// ==========================================
+class AudioEngine {
+    constructor() {
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        this.enabled = false;
+    }
+    enable() {
+        if(this.ctx.state === 'suspended') this.ctx.resume();
+        this.enabled = true;
+    }
+    playTone(freq, type, duration, vol, slideFreq=null) {
+        if (!this.enabled) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+        if(slideFreq) osc.frequency.exponentialRampToValueAtTime(slideFreq, this.ctx.currentTime + duration);
+        
+        gain.gain.setValueAtTime(0, this.ctx.currentTime);
+        gain.gain.linearRampToValueAtTime(vol, this.ctx.currentTime + duration * 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.01, this.ctx.currentTime + duration);
+        
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start();
+        osc.stop(this.ctx.currentTime + duration);
+    }
+    play(name) {
+        if (!this.enabled) return;
+        switch(name) {
+            case 'jump': this.playTone(440, 'sine', 0.2, 0.2); break;
+            case 'land': this.playTone(150, 'triangle', 0.1, 0.15); break;
+            case 'pop': this.playTone(880, 'sine', 0.1, 0.2); break;
+            case 'magic': this.playTone(1200, 'sine', 0.4, 0.1); break;
+            case 'happy': 
+                this.playTone(500, 'sine', 0.2, 0.1, 800);
+                setTimeout(() => this.playTone(800, 'sine', 0.4, 0.1, 1200), 100);
+                break;
+            case 'sad': this.playTone(300, 'sine', 0.5, 0.2, 200); break;
+        }
+    }
+}
+
+// ==========================================
+// 4. CAMERA SYSTEM
+// ==========================================
+class Camera {
+    constructor(width, height) {
+        this.width = width; this.height = height;
+        this.scroll = new Vec2(0, 0);
+        this.shakeIntensity = 0;
+        this.zoom = 1.0;
+        this.targetZoom = 1.0;
+    }
+    resize(w, h) { this.width = w; this.height = h; }
+    
+    screenToWorld(x, y) {
+        return new Vec2(
+            (x - this.width/2) / this.zoom + this.scroll.x + this.width/2,
+            (y - this.height/2) / this.zoom + this.scroll.y + this.height/2
+        );
+    }
+    update(targetPos) {
+        this.scroll.x += (targetPos.x - this.scroll.x - this.width / 2) * 0.05;
+        this.scroll.y += (targetPos.y - this.scroll.y - this.height / 2) * 0.05;
+        this.shakeIntensity = Math.max(0, this.shakeIntensity - 0.5);
+        this.zoom = MathUtils.lerp(this.zoom, this.targetZoom, 0.05);
+    }
+    applyTransform(ctx) {
+        ctx.translate(this.width/2, this.height/2);
+        ctx.scale(this.zoom, this.zoom);
+        let sx = this.shakeIntensity > 0 ? MathUtils.rand(-this.shakeIntensity, this.shakeIntensity) : 0;
+        let sy = this.shakeIntensity > 0 ? MathUtils.rand(-this.shakeIntensity, this.shakeIntensity) : 0;
+        ctx.translate(-this.scroll.x - this.width/2 + sx, -this.scroll.y - this.height/2 + sy);
+    }
+}
+
+// ==========================================
+// 5. PARTICLES & SPEECH BUBBLE
+// ==========================================
+class Particle {
+    constructor(pos, vel, life, color) {
+        this.pos = pos.clone(); this.vel = vel.clone();
+        this.life = life; this.maxLife = life;
+        this.color = color;
+        this.size = MathUtils.rand(3, 8);
+    }
+    update() {
+        this.pos = this.pos.add(this.vel);
+        this.life--;
+        return this.life > 0;
+    }
+}
+
+class DustParticle extends Particle {
+    update() {
+        this.vel = this.vel.mult(0.9);
+        this.size += 0.1;
+        return super.update();
+    }
+    draw(ctx) {
+        ctx.fillStyle = MathUtils.rgba(this.color, this.life/this.maxLife);
+        ctx.beginPath();
+        ctx.arc(this.pos.x, this.pos.y, this.size, 0, Math.PI*2);
+        ctx.fill();
+    }
+}
+
+class SparkleParticle extends Particle {
+    constructor(pos, vel, life, color) {
+        super(pos, vel, life, color);
+        this.rotation = MathUtils.rand(0, Math.PI*2);
+        this.rotSpeed = MathUtils.rand(-0.1, 0.1);
+    }
+    update() {
+        this.vel.y += 0.05;
+        this.rotation += this.rotSpeed;
+        return super.update();
+    }
+    draw(ctx) {
+        ctx.save();
+        ctx.translate(this.pos.x, this.pos.y);
+        ctx.rotate(this.rotation);
+        ctx.fillStyle = MathUtils.rgba(this.color, this.life/this.maxLife);
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+            let a1 = i * Math.PI/2;
+            let a2 = a1 + Math.PI/4;
+            ctx.lineTo(Math.cos(a1)*this.size*1.5, Math.sin(a1)*this.size*1.5);
+            ctx.lineTo(Math.cos(a2)*this.size*0.5, Math.sin(a2)*this.size*0.5);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+class HeartParticle extends Particle {
+    constructor(pos) {
+        super(pos, new Vec2(MathUtils.rand(-1, 1), MathUtils.rand(-3, -1)), 60, COLORS.rose);
+        this.size = MathUtils.rand(10, 20);
+    }
+    draw(ctx) {
+        ctx.save();
+        ctx.translate(this.pos.x, this.pos.y);
+        ctx.scale(this.size/10, this.size/10);
+        ctx.fillStyle = MathUtils.rgba(this.color, this.life/this.maxLife);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.bezierCurveTo(0, -3, -5, -15, -15, -15);
+        ctx.bezierCurveTo(-30, -15, -30, 7.5, -30, 7.5);
+        ctx.bezierCurveTo(-30, 20, -10, 31.5, 0, 40);
+        ctx.bezierCurveTo(10, 31.5, 30, 20, 30, 7.5);
+        ctx.bezierCurveTo(30, 7.5, 30, -15, 15, -15);
+        ctx.bezierCurveTo(5, -15, 0, -3, 0, 0);
+        ctx.fill();
+        ctx.restore();
+    }
+}
+
+class ParticleSystem {
+    constructor() { this.particles = []; }
+    emit(pos, count, type, color) {
+        for (let i=0; i<count; i++) {
+            let angle = MathUtils.rand(0, Math.PI * 2);
+            let speed = MathUtils.rand(1, 4);
+            let vel = new Vec2(Math.cos(angle)*speed, Math.sin(angle)*speed);
+            let life = MathUtils.randInt(20, 40);
+            if (type === "dust") this.particles.push(new DustParticle(pos, vel, life, color));
+            if (type === "sparkle") this.particles.push(new SparkleParticle(pos, vel, life, color));
+            if (type === "heart") this.particles.push(new HeartParticle(pos));
+        }
+    }
+    update() { this.particles = this.particles.filter(p => p.update()); }
+    draw(ctx) { this.particles.forEach(p => p.draw(ctx)); }
+}
+
+class SpeechBubble {
+    constructor() {
+        this.text = "";
+        this.active = false;
+        this.alpha = 0.0;
+        this.timer = 0.0;
+        this.maxTime = 0.0;
+        this.yOffset = 0.0;
+    }
+    show(text, duration = 3.0) {
+        this.text = text;
+        this.active = true;
+        this.timer = duration;
+        this.maxTime = duration;
+        this.alpha = 0.0;
+        this.yOffset = 10.0;
+    }
+    update() {
+        if (!this.active) return;
+        let dt = 1.0 / FPS;
+        this.timer -= dt;
+        if (this.maxTime - this.timer < 0.3) {
+            this.alpha = Math.min(1.0, this.alpha + dt / 0.3);
+            this.yOffset = Math.max(0.0, this.yOffset - (10.0 * dt / 0.3));
+        } else if (this.timer < 0.3) {
+            this.alpha = Math.max(0.0, this.alpha - dt / 0.3);
+            this.yOffset = Math.min(10.0, this.yOffset + (10.0 * dt / 0.3));
+        }
+        if (this.timer <= 0) this.active = false;
+    }
+    draw(ctx, x, y) {
+        if (!this.active || this.alpha <= 0) return;
+        ctx.save();
+        ctx.font = "bold 20px 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif";
+        let textWidth = ctx.measureText(this.text).width;
+        let padX = 15, padY = 10;
+        let w = textWidth + padX * 2;
+        let h = 20 + padY * 2;
+        
+        let finalX = x - w/2;
+        let finalY = y - h - 15 + this.yOffset;
+        
+        ctx.globalAlpha = this.alpha;
+        
+        // Background bubble
+        ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
+        ctx.beginPath();
+        if (ctx.roundRect) {
+            ctx.roundRect(finalX, finalY, w, h, 15);
+        } else {
+            ctx.rect(finalX, finalY, w, h); // Fallback
+        }
+        ctx.fill();
+        
+        // Tail
+        ctx.beginPath();
+        ctx.moveTo(finalX + w/2 - 10, finalY + h - 1);
+        ctx.lineTo(finalX + w/2 + 10, finalY + h - 1);
+        ctx.lineTo(finalX + w/2, finalY + h + 10);
+        ctx.fill();
+        
+        // Text
+        ctx.fillStyle = "#d14a6b";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(this.text, finalX + w/2, finalY + h/2);
+        
+        ctx.restore();
+    }
+}
+
+// ==========================================
+// 6. ENVIRONMENT
+// ==========================================
+class WeatherSystem {
+    constructor(w, h) {
+        this.timeOfDay = 0.0;
+        this.dayLength = 7200;
+    }
+    update(particles, camera) {
+        this.timeOfDay = (this.timeOfDay + 1 / this.dayLength) % 1.0;
+    }
+    getSkyColor() {
+        let t = this.timeOfDay;
+        if (t < 0.2) return MathUtils.lerpColor(COLORS.sunset_orange, COLORS.deep_sky, t/0.2);
+        if (t < 0.3) return MathUtils.lerpColor(COLORS.deep_sky, COLORS.sunset_orange, (t-0.2)/0.1);
+        if (t < 0.4) return MathUtils.lerpColor(COLORS.sunset_orange, COLORS.night_sky, (t-0.3)/0.1);
+        if (t < 0.6) return COLORS.night_sky;
+        if (t < 0.8) return MathUtils.lerpColor(COLORS.night_sky, COLORS.sunset_orange, (t-0.6)/0.2);
+        return COLORS.sunset_orange;
+    }
+    drawOverlay(ctx, w, h) {
+        let alpha = 0, color = [0,0,0];
+        let t = this.timeOfDay;
+        if (t > 0.25 && t <= 0.35) { alpha = MathUtils.lerp(0, 0.3, (t-0.25)*10); color = COLORS.sunset_orange; }
+        else if (t > 0.35 && t <= 0.65) { alpha = MathUtils.lerp(0.3, 0.6, Math.min(1, (t-0.35)*5)); color = COLORS.twilight; }
+        else if (t > 0.65 && t <= 0.75) { alpha = MathUtils.lerp(0.6, 0, (t-0.65)*10); color = COLORS.sunset_orange; }
+        
+        if (alpha > 0) {
+            ctx.fillStyle = MathUtils.rgba(color, alpha);
+            ctx.fillRect(0, 0, w, h);
+        }
+    }
+}
+
+class World {
+    constructor() {
+        this.entities = [];
+        for(let i=0; i<300; i++) {
+            let x = MathUtils.randInt(-2000, 2000), y = MathUtils.randInt(-2000, 2000), r = Math.random();
+            let scale = MathUtils.rand(0.8, 1.2);
+            if (r < 0.6) this.entities.push({type: 'flower', pos: new Vec2(x,y), color: [COLORS.rose, COLORS.lavender, COLORS.pastel_pink, COLORS.pure_white][MathUtils.randInt(0,3)], scale: scale});
+            else if (r < 0.9) this.entities.push({type: 'grass', pos: new Vec2(x,y), scale: MathUtils.rand(0.5, 1.5)});
+            else this.entities.push({type: 'tree', pos: new Vec2(x,y), scale: MathUtils.rand(0.8, 1.5)});
+        }
+        this.entities.sort((a,b) => a.pos.y - b.pos.y);
+    }
+    draw(ctx, camera, weather) {
+        let ground = weather.isNight ? MathUtils.lerpColor(COLORS.light_green, COLORS.twilight, 0.4) : COLORS.light_green;
+        
+        ctx.save();
+        ctx.setTransform(1,0,0,1,0,0);
+        ctx.fillStyle = MathUtils.rgba(ground);
+        ctx.fillRect(0,0, canvas.width, canvas.height);
+        ctx.restore();
+
+        for (let e of this.entities) {
+            let p = e.pos;
+            if (p.x < camera.scroll.x - 150 || p.x > camera.scroll.x + camera.width + 150 ||
+                p.y < camera.scroll.y - 150 || p.y > camera.scroll.y + camera.height + 150) continue;
+                
+            ctx.save(); ctx.translate(p.x, p.y); ctx.scale(e.scale, e.scale);
+            if (e.type === 'grass') {
+                ctx.fillStyle = MathUtils.rgba(COLORS.dark_green);
+                ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(-3, -10); ctx.lineTo(3, -8); ctx.fill();
+            } else if (e.type === 'flower') {
+                ctx.fillStyle = MathUtils.rgba(COLORS.grass_shadow, 0.4);
+                ctx.beginPath(); ctx.ellipse(0, -3, 6, 3, 0, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = MathUtils.rgba(e.color);
+                ctx.beginPath(); ctx.arc(0, -4, 5, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = MathUtils.rgba(COLORS.cream_white);
+                ctx.beginPath(); ctx.arc(0, -4, 2, 0, Math.PI*2); ctx.fill();
+            } else if (e.type === 'tree') {
+                ctx.fillStyle = MathUtils.rgba(COLORS.grass_shadow, 0.6);
+                ctx.beginPath(); ctx.ellipse(0, -10, 20, 10, 0, 0, Math.PI*2); ctx.fill();
+                ctx.fillStyle = MathUtils.rgba(COLORS.wood_brown);
+                ctx.beginPath(); ctx.roundRect(-10, -40, 20, 40, 5); ctx.fill();
+                ctx.fillStyle = MathUtils.rgba(COLORS.dark_green);
+                ctx.beginPath(); ctx.arc(-15, -50, 30, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(15, -50, 30, 0, Math.PI*2); ctx.fill();
+                ctx.beginPath(); ctx.arc(0, -70, 35, 0, Math.PI*2); ctx.fill();
+            }
+            ctx.restore();
+        }
+    }
+}
+
+// ==========================================
+// 7. ENTITIES
+// ==========================================
+class Carrot {
+    constructor(pos) {
+        this.pos = pos.clone();
+        this.startY = pos.y - 800;
+        this.currentY = this.startY;
+        this.landed = false;
+        this.bounceTime = 0;
+    }
+    update() {
+        if (!this.landed) {
+            this.currentY += 20;
+            if (this.currentY >= this.pos.y) {
+                this.currentY = this.pos.y;
+                this.landed = true;
+                this.bounceTime = Date.now();
+                return true;
+            }
+        }
+        return false;
+    }
+    draw(ctx) {
+        let yOffset = 0;
+        if (this.landed) {
+            let t = (Date.now() - this.bounceTime) / 500;
+            if (t < 1.0) yOffset = (1.0 - Easing.easeOutBounce(t)) * -20;
+            ctx.fillStyle = MathUtils.rgba(COLORS.grass_shadow, 0.4);
+            ctx.beginPath(); ctx.ellipse(this.pos.x + 5, this.pos.y - 5, 15, 5, 0, 0, Math.PI*2); ctx.fill();
+        }
+        
+        ctx.save();
+        ctx.translate(this.pos.x, this.currentY + yOffset - 60);
+        ctx.fillStyle = MathUtils.rgba(COLORS.carrot_orange);
+        ctx.beginPath(); ctx.moveTo(10, 20); ctx.lineTo(30, 20); ctx.lineTo(25, 55); ctx.lineTo(15, 55); ctx.fill();
+        ctx.beginPath(); ctx.arc(20, 55, 5, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(20, 20, 10, 5, 0, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = MathUtils.rgba(COLORS.dark_green);
+        ctx.beginPath(); ctx.ellipse(15, 12, 5, 12.5, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(25, 12, 5, 12.5, 0, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = MathUtils.rgba(COLORS.mint);
+        ctx.beginPath(); ctx.ellipse(20, 5, 5, 10, 0, 0, Math.PI*2); ctx.fill();
+        ctx.restore();
+    }
+}
+
+class Bunny {
+    constructor() {
+        this.pos = new Vec2(0, 0);
+        this.size = window.innerHeight * 0.15;
+        this.state = "IDLE"; 
+        this.emotion = "NEUTRAL";
+        this.targetPos = null;
+        this.scaleX = 1.0; this.scaleY = 1.0;
+        this.hopProgress = 0.0;
+        this.hopStartPos = new Vec2(0, 0);
+        this.facingLeft = false;
+        this.breathingTime = 0.0;
+        this.stateTimer = 0.0;
+        this.speechBubble = new SpeechBubble();
+    }
+    
+    setTarget(pos) {
+        if (this.state === "EATING" || this.state === "HAPPY" || this.state === "SAD") return;
+        this.targetPos = pos.clone();
+        this.state = "HOPPING";
+        this.emotion = "NEUTRAL";
+        this.hopStartPos = this.pos.clone();
+        this.hopProgress = 0.0;
+        this.facingLeft = this.targetPos.x < this.pos.x;
+    }
+
+    triggerEmotion(emotionStr, time) {
+        this.state = emotionStr;
+        this.emotion = emotionStr;
+        this.stateTimer = time;
+    }
+
+    update(particles, audio) {
+        let dt = 1.0 / FPS;
+        this.breathingTime += dt;
+        this.speechBubble.update();
+        
+        if (this.stateTimer > 0) {
+            this.stateTimer -= dt;
+            if (this.stateTimer <= 0 && (this.state === "EATING" || this.state === "HAPPY" || this.state === "SAD")) {
+                this.state = "IDLE";
+                this.emotion = "NEUTRAL";
+            }
+        }
+        
+        if (this.state === "IDLE") {
+            this.scaleX = 1.0 + Math.sin(this.breathingTime * 2) * 0.02;
+            this.scaleY = 1.0 - Math.sin(this.breathingTime * 2) * 0.02;
+        } else if (this.state === "HAPPY") {
+            this.scaleX = 1.0 + Math.sin(this.breathingTime * 6) * 0.05;
+            this.scaleY = 1.0 - Math.sin(this.breathingTime * 6) * 0.05;
+        } else if (this.state === "SAD") {
+            this.scaleX = 0.95 + Math.sin(this.breathingTime * 1.5) * 0.01;
+            this.scaleY = 0.90 - Math.sin(this.breathingTime * 1.5) * 0.01;
+        } else if (this.state === "HOPPING" && this.targetPos) {
+            let dist = this.pos.dist(this.targetPos);
+            if (dist < 15) {
+                this.triggerEmotion("EATING", 2.0);
+                this.emotion = "HAPPY";
+                this.scaleX = 1.2; this.scaleY = 0.8;
+                audio.play('pop');
+                particles.emit(this.pos, 15, "sparkle", COLORS.rose);
+                
+                // Random Happy Text when eating carrot
+                const msgs = ["Love you! ❤️", "You are amazing! 💖", "You're my favourite human! 🥹", "So yummy! 🥕", "Yaaay! 💕"];
+                const msg = msgs[MathUtils.randInt(0, msgs.length - 1)];
+                this.speechBubble.show(msg, 3.0);
+
+                return;
+            }
+            let hopSpeed = 0.035;
+            this.hopProgress += hopSpeed;
+            
+            if (this.hopProgress >= 1.0) {
+                this.hopProgress = 0.0;
+                this.hopStartPos = this.pos.clone();
+                audio.play('land');
+                particles.emit(this.pos, 8, "dust", COLORS.dirt);
+                let dir = this.targetPos.sub(this.pos).normalize();
+                this.pos = this.pos.add(dir.mult(60));
+            } else {
+                let arcH = Math.sin(this.hopProgress * Math.PI) * 100;
+                let groundPos = this.hopStartPos.lerp(this.targetPos, Math.min(1.0, this.hopProgress));
+                this.pos.x = groundPos.x;
+                this.pos.y = groundPos.y - arcH;
+                
+                if (this.hopProgress < 0.2) {
+                    let t = this.hopProgress * 5;
+                    this.scaleX = MathUtils.lerp(1.0, 0.8, t);
+                    this.scaleY = MathUtils.lerp(1.0, 1.2, t);
+                } else if (this.hopProgress < 0.8) {
+                    this.scaleX = 0.85; this.scaleY = 1.15;
+                } else {
+                    let t = (this.hopProgress - 0.8) * 5;
+                    this.scaleX = MathUtils.lerp(0.85, 1.2, t);
+                    this.scaleY = MathUtils.lerp(1.15, 0.8, t);
+                }
+            }
+        } else if (this.state === "EATING") {
+            this.scaleX = 1.0 + Math.sin(this.breathingTime * 15) * 0.08;
+            this.scaleY = 1.0 - Math.sin(this.breathingTime * 15) * 0.08;
+        }
+    }
+    
+    draw(ctx) {
+        let shadowW = this.size * 0.7 * this.scaleX;
+        let shadowH = this.size * 0.25 * this.scaleY;
+        let shadowAlpha = this.state === "HOPPING" ? 0.25 : 0.35;
+        let groundOffset = this.state === "HOPPING" ? (this.pos.y - this.hopStartPos.y) : 0;
+        
+        ctx.fillStyle = MathUtils.rgba(COLORS.shadow_base, shadowAlpha);
+        ctx.beginPath(); 
+        ctx.ellipse(this.pos.x, this.pos.y + this.size/2 - groundOffset + 10, shadowW/2, shadowH/2, 0, 0, Math.PI*2); 
+        ctx.fill();
+        
+        ctx.save();
+        ctx.translate(this.pos.x, this.pos.y);
+        ctx.scale(this.facingLeft ? -this.scaleX : this.scaleX, this.scaleY);
+        
+        let c = 0; 
+        let earDrop = 0;
+        if (this.emotion === "SAD") earDrop = 15;
+        else if (this.state === "HOPPING") earDrop = this.hopProgress > 0.5 ? -10 : 10;
+        
+        // Ears
+        ctx.fillStyle = MathUtils.rgba(COLORS.mochi_base);
+        ctx.beginPath(); ctx.ellipse(c - 21, 10 - this.size/2 + earDrop, 14, 32.5, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(c + 21, 10 - this.size/2 + earDrop, 14, 32.5, 0, 0, Math.PI*2); ctx.fill();
+        
+        ctx.fillStyle = MathUtils.rgba(COLORS.pastel_pink);
+        ctx.beginPath(); ctx.ellipse(c - 21, 15 - this.size/2 + earDrop, 7, 20, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(c + 21, 15 - this.size/2 + earDrop, 7, 20, 0, 0, Math.PI*2); ctx.fill();
+        
+        // Body
+        ctx.fillStyle = MathUtils.rgba(COLORS.mochi_base);
+        ctx.beginPath(); ctx.arc(c, 15, this.size/2 - 20, 0, Math.PI*2); ctx.fill();
+        
+        // Face
+        let faceY = 15;
+        if (this.emotion === "SAD") faceY += 5;
+        let lex = c - 15, rex = c + 15;
+        
+        ctx.fillStyle = MathUtils.rgba(COLORS.text_dark);
+        ctx.strokeStyle = MathUtils.rgba(COLORS.text_dark);
+        ctx.lineWidth = 3;
+        
+        if (this.emotion === "HAPPY") {
+            ctx.beginPath(); ctx.arc(lex - 6, faceY - 8, 6, Math.PI, 0); ctx.stroke();
+            ctx.beginPath(); ctx.arc(rex - 6, faceY - 8, 6, Math.PI, 0); ctx.stroke();
+            ctx.beginPath(); ctx.arc(c, faceY + 2, 4, 0, Math.PI); ctx.stroke();
+        } else if (this.emotion === "SAD") {
+            ctx.beginPath(); ctx.moveTo(lex - 4, faceY - 2); ctx.lineTo(lex + 4, faceY - 6); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(rex - 4, faceY - 6); ctx.lineTo(rex + 4, faceY - 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(c, faceY + 6, 4, Math.PI, 0); ctx.stroke();
+        } else {
+            ctx.beginPath(); ctx.arc(lex, faceY - 2, 6, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(rex, faceY - 2, 6, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = MathUtils.rgba(COLORS.pure_white);
+            ctx.beginPath(); ctx.arc(lex + 2, faceY - 4, 2, 0, Math.PI*2); ctx.fill();
+            ctx.beginPath(); ctx.arc(rex + 2, faceY - 4, 2, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = MathUtils.rgba(COLORS.text_dark);
+            ctx.beginPath(); ctx.arc(c, faceY + 6, 1.5, 0, Math.PI*2); ctx.fill();
+        }
+        
+        // Blush
+        ctx.fillStyle = MathUtils.rgba(COLORS.blush, 0.7);
+        ctx.beginPath(); ctx.ellipse(lex - 12, faceY + 4, 6, 3, 0, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(rex + 12, faceY + 4, 6, 3, 0, 0, Math.PI*2); ctx.fill();
+        
+        ctx.restore();
+        
+        // Draw speech bubble over the bunny (using world coordinates so it respects camera scale)
+        this.speechBubble.draw(ctx, this.pos.x, this.pos.y - (this.size/2 * this.scaleY));
+    }
+}
+
+// ==========================================
+// 8. GAME ENGINE & UI LOGIC
+// ==========================================
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+class GameEngine {
+    constructor() {
+        this.audio = new AudioEngine();
+        this.camera = new Camera(window.innerWidth, window.innerHeight);
+        this.particles = new ParticleSystem();
+        this.weather = new WeatherSystem(window.innerWidth, window.innerHeight);
+        this.world = new World();
+        this.bunny = new Bunny();
+        this.carrot = null;
+        
+        // Hydration Logic
+        this.hydrationInterval = 60; // 60 seconds
+        this.lastHydrationTime = Date.now() - this.hydrationInterval * 1000; // Trigger on start
+        this.uiActive = false;
+        
+        this.setupEventListeners();
+        
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            this.camera.resize(window.innerWidth, window.innerHeight);
+        });
+        window.dispatchEvent(new Event('resize'));
+        
+        requestAnimationFrame((t) => this.loop(t));
+    }
+    
+    setupEventListeners() {
+        canvas.addEventListener('pointerdown', (e) => {
+            if (!this.audio.enabled) this.audio.enable();
+            
+            if (!this.uiActive && this.bunny.state !== "EATING" && this.bunny.state !== "HAPPY") {
+                let worldPos = this.camera.screenToWorld(e.clientX, e.clientY);
+                this.carrot = new Carrot(worldPos);
+                this.bunny.setTarget(worldPos);
+                this.audio.play('magic');
+            }
+        });
+
+        const uiContainer = document.getElementById('ui-container');
+        const dialogBox = document.getElementById('dialog-box');
+        const btnWater = document.getElementById('btn-water');
+        const btnLater = document.getElementById('btn-later');
+        const btnsGroup = document.getElementById('buttons');
+
+        // FIXED TYPEWRITER: Safely handles HTML tags like <br>
+        const typeWriter = (text, element, speed = 40) => {
+            element.innerHTML = '';
+            let i = 0;
+            let currentText = "";
+            const type = () => {
+                if (i < text.length) {
+                    if (text.charAt(i) === '<') {
+                        let endIndex = text.indexOf('>', i);
+                        if(endIndex !== -1) {
+                            currentText += text.substring(i, endIndex + 1);
+                            i = endIndex + 1;
+                        } else {
+                            currentText += text.charAt(i);
+                            i++;
+                        }
+                    } else {
+                        currentText += text.charAt(i);
+                        i++;
+                    }
+                    element.innerHTML = currentText;
+                    setTimeout(type, speed);
+                }
+            };
+            type();
+        };
+
+        const closePrompt = (msg, delay) => {
+            btnsGroup.style.display = 'none';
+            typeWriter(msg, dialogBox);
+            setTimeout(() => {
+                uiContainer.classList.remove('active');
+                this.uiActive = false;
+                this.camera.targetZoom = 1.0;
+            }, delay);
+        };
+
+        btnWater.addEventListener('click', () => {
+            if (!this.audio.enabled) this.audio.enable();
+            this.audio.play('happy');
+            this.bunny.triggerEmotion('HAPPY', 4.0);
+            this.lastHydrationTime = Date.now();
+            
+            // Firework particles
+            for(let i=0; i<3; i++) {
+                setTimeout(() => {
+                    this.particles.emit(this.bunny.pos, 20, "sparkle", COLORS.deep_sky);
+                    this.particles.emit(new Vec2(this.bunny.pos.x, this.bunny.pos.y - 100), 5, "heart", COLORS.rose);
+                    this.audio.play('pop');
+                }, i * 300);
+            }
+            
+            // "Love you" add kiya gaya message ke andar
+            closePrompt("YAAAAAY!! ❤️❤️<br>I love you!<br>Thank you for taking care of yourself!", 4000);
+        });
+
+        btnLater.addEventListener('click', () => {
+            if (!this.audio.enabled) this.audio.enable();
+            this.audio.play('sad');
+            this.bunny.triggerEmotion('SAD', 4.0);
+            this.lastHydrationTime = Date.now() - (this.hydrationInterval - 15) * 1000; // Ask again sooner
+            closePrompt("Okay...<br>But promise me you'll drink soon... 🥺", 3500);
+        });
+    }
+
+    showHydrationPrompt() {
+        this.uiActive = true;
+        this.bunny.state = "IDLE"; 
+        this.camera.targetZoom = 1.2;
+        
+        const uiContainer = document.getElementById('ui-container');
+        const dialogBox = document.getElementById('dialog-box');
+        const btnsGroup = document.getElementById('buttons');
+        
+        uiContainer.classList.add('active');
+        dialogBox.innerHTML = "Have you drunk water yet? 💧";
+        btnsGroup.style.display = 'flex';
+    }
+    
+    update() {
+        // Check hydration timer
+        if (Date.now() - this.lastHydrationTime > this.hydrationInterval * 1000 && !this.uiActive) {
+            this.showHydrationPrompt();
+        }
+
+        this.weather.update(this.particles, this.camera);
+        this.bunny.update(this.particles, this.audio);
+        
+        if (this.carrot) {
+            let impact = this.carrot.update();
+            if (impact) {
+                this.camera.shakeIntensity = 4.0;
+                this.particles.emit(this.carrot.pos, 12, "dust", COLORS.dirt);
+                this.audio.play('land');
+            }
+            if (this.bunny.state === "EATING" && Math.random() < 0.04) {
+                this.carrot = null;
+            }
+        }
+        
+        this.particles.update();
+        this.camera.update(this.bunny.pos);
+    }
+    
+    draw() {
+        let skyCol = this.weather.getSkyColor();
+        ctx.fillStyle = MathUtils.rgba(skyCol);
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        ctx.save();
+        this.camera.applyTransform(ctx);
+        
+        this.world.draw(ctx, this.camera, this.weather);
+        
+        if (this.carrot) this.carrot.draw(ctx);
+        this.bunny.draw(ctx);
+        this.particles.draw(ctx);
+        
+        ctx.restore();
+        
+        this.weather.drawOverlay(ctx, canvas.width, canvas.height);
+    }
+    
+    loop(timestamp) {
+        this.update();
+        this.draw();
+        requestAnimationFrame((t) => this.loop(t));
+    }
+}
+
+// Start Game
+const game = new GameEngine();
+
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+    CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+        if (w < 2 * r) r = w / 2;
+        if (h < 2 * r) r = h / 2;
+        this.moveTo(x + r, y);
+        this.arcTo(x + w, y, x + w, y + h, r);
+        this.arcTo(x + w, y + h, x, y + h, r);
+        this.arcTo(x, y + h, x, y, r);
+        this.arcTo(x, y, x + w, y, r);
+        return this;
+    }
+}
+</script>
+</body>
+</html>
